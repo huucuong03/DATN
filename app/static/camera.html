@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Camera YOLO Dashboard</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #0f172a;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+
+    .container {
+      width: 95%;
+      max-width: 1400px;
+      margin: 20px auto;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .title-wrap h1 {
+      margin: 0;
+      font-size: 28px;
+    }
+
+    .title-wrap p {
+      margin: 6px 0 0;
+      color: #94a3b8;
+      font-size: 14px;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      cursor: pointer;
+      background: #2563eb;
+      color: white;
+      font-size: 14px;
+    }
+
+    .btn.secondary {
+      background: #475569;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 20px;
+    }
+
+    .panel {
+      background: #1e293b;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .panel h2 {
+      margin-top: 0;
+      margin-bottom: 16px;
+      font-size: 20px;
+    }
+
+    .video-box {
+      position: relative;
+      width: 100%;
+      border-radius: 12px;
+      overflow: hidden;
+      background: black;
+      min-height: 320px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .video-box img {
+      width: 100%;
+      display: block;
+      background: black;
+    }
+
+    .stream-overlay {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: bold;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .badge.online {
+      color: #86efac;
+    }
+
+    .badge.offline {
+      color: #fca5a5;
+    }
+
+    .stream-error {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.88);
+      color: white;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 12px;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+
+    .card {
+      background: #334155;
+      padding: 16px;
+      border-radius: 12px;
+      min-height: 100px;
+    }
+
+    .label {
+      opacity: 0.8;
+      font-size: 13px;
+    }
+
+    .value {
+      font-size: 28px;
+      font-weight: bold;
+      margin-top: 8px;
+    }
+
+    .meta {
+      margin-top: 20px;
+      border-top: 1px solid #334155;
+      padding-top: 16px;
+    }
+
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid #334155;
+      font-size: 14px;
+    }
+
+    .meta-row span:first-child {
+      color: #94a3b8;
+    }
+
+    @media (max-width: 960px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .stats {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .stats {
+        grid-template-columns: 1fr;
+      }
+
+      .header {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title-wrap">
+        <h1>Camera 1 - YOLO Dashboard</h1>
+        <p>Testing with video file stream from backend</p>
+      </div>
+
+      <div class="toolbar">
+        <button class="btn" onclick="reloadStream()">Reload Stream</button>
+        <button class="btn secondary" onclick="loadStats()">Refresh Stats</button>
+      </div>
+    </div>
+
+    <div class="layout">
+      <div class="panel">
+        <h2>Live Stream</h2>
+
+        <div class="video-box">
+          <img id="stream" alt="YOLO Stream" />
+          
+          <div class="stream-overlay">
+            <div id="streamBadge" class="badge offline">STREAM: OFFLINE</div>
+            <div class="badge">SOURCE: VIDEO TEST</div>
+          </div>
+
+          <div id="streamError" class="stream-error">
+            <div style="font-size: 18px; font-weight: bold;">Không tải được stream</div>
+            <div style="color:#cbd5e1;">
+              Kiểm tra backend FastAPI, đường dẫn video, hoặc route /stream/1
+            </div>
+            <button class="btn" onclick="reloadStream()">Thử lại</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Realtime Stats</h2>
+
+        <div class="stats">
+          <div class="card">
+            <div class="label">IN</div>
+            <div class="value" id="inCount">0</div>
+          </div>
+
+          <div class="card">
+            <div class="label">OUT</div>
+            <div class="value" id="outCount">0</div>
+          </div>
+
+          <div class="card">
+            <div class="label">Occupancy</div>
+            <div class="value" id="occupancy">0</div>
+          </div>
+
+          <div class="card">
+            <div class="label">Status</div>
+            <div class="value" id="status">-</div>
+          </div>
+        </div>
+
+        <div class="meta">
+          <div class="meta-row">
+            <span>Camera ID</span>
+            <span>1</span>
+          </div>
+          <div class="meta-row">
+            <span>Stream URL</span>
+            <span>/stream/1</span>
+          </div>
+          <div class="meta-row">
+            <span>Stats API</span>
+            <span>/api/cameras/1/stats</span>
+          </div>
+          <div class="meta-row">
+            <span>Mode</span>
+            <span>Video test</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    const STREAM_URL = `${API_BASE}/stream/1`;
+
+    const streamEl = document.getElementById("stream");
+    const streamErrorEl = document.getElementById("streamError");
+    const streamBadgeEl = document.getElementById("streamBadge");
+
+    function setStreamStatus(isOnline) {
+      if (isOnline) {
+        streamBadgeEl.textContent = "STREAM: ONLINE";
+        streamBadgeEl.classList.remove("offline");
+        streamBadgeEl.classList.add("online");
+        streamErrorEl.style.display = "none";
+      } else {
+        streamBadgeEl.textContent = "STREAM: OFFLINE";
+        streamBadgeEl.classList.remove("online");
+        streamBadgeEl.classList.add("offline");
+        streamErrorEl.style.display = "flex";
+      }
+    }
+
+    function reloadStream() {
+      setStreamStatus(false);
+      streamEl.src = `${STREAM_URL}?t=${Date.now()}`;
+    }
+
+    streamEl.onload = () => {
+      setStreamStatus(true);
+    };
+
+    streamEl.onerror = () => {
+      setStreamStatus(false);
+    };
+
+    async function loadStats() {
+      try {
+        const res = await fetch(`${API_BASE}/api/cameras/1/stats?t=${Date.now()}`);
+        if (!res.ok) throw new Error("Failed to fetch stats");
+
+        const stats = await res.json();
+
+        document.getElementById("inCount").textContent = stats.in_count ?? 0;
+        document.getElementById("outCount").textContent = stats.out_count ?? 0;
+        document.getElementById("occupancy").textContent = stats.occupancy ?? 0;
+        document.getElementById("status").textContent = stats.status ?? "-";
+      } catch (err) {
+        console.error("Stats error:", err);
+        document.getElementById("status").textContent = "error";
+      }
+    }
+
+    reloadStream();
+    loadStats();
+    setInterval(loadStats, 2000);
+  </script>
+</body>
+</html>

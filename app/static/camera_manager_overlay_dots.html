@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>Camera + Overlay Editor</title>
+  <style>
+    body{font-family:Arial;margin:16px}
+    .row{display:flex;gap:16px;align-items:flex-start}
+    .video-wrap{position:relative;width:640px;height:480px}
+    #stream{width:640px;height:480px;display:block;background:#111;border-radius:8px}
+    #canvas{position:absolute;left:0;top:0;width:640px;height:480px}
+    .panel{width:340px;border:1px solid #ddd;border-radius:10px;padding:12px}
+    select,button{width:100%;padding:8px;margin:6px 0}
+    .muted{color:#666;font-size:12px}
+  </style>
+</head>
+<body>
+  <h2>Camera + Overlay Editor</h2>
+  <div class="muted">Xem camera và vẽ line/zone trực tiếp trên stream</div>
+
+  <div class="row">
+    <div class="panel">
+      <b>Chọn camera</b>
+      <select id="cameraSelect"></select>
+      <button id="btnLoad">Load overlays</button>
+      <button id="btnSave">Save overlays (bulk replace)</button>
+      <hr/>
+      <b>Chế độ vẽ</b>
+      <select id="mode">
+        <option value="select">Select</option>
+        <option value="counting_line">Counting line (xanh)</option>
+        <option value="boundary_line">Boundary polyline (cam)</option>
+        <option value="zone">Zone polygon (xanh dương)</option>
+      </select>
+      <button id="finish">Finish polyline/polygon (Enter)</button>
+      <button id="del">Delete selected (Del)</button>
+      <button id="clear">Clear local</button>
+      <div class="muted">
+        Counting line: click 2 điểm<br/>
+        Boundary/Zone: click nhiều điểm → Finish
+      </div>
+    </div>
+
+    <div class="video-wrap">
+      <img id="stream" alt="stream"/>
+      <canvas id="canvas" width="640" height="480"></canvas>
+    </div>
+  </div>
+
+<script>
+const API = "http://127.0.0.1:8000";
+
+const streamEl = document.getElementById("stream");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const modeEl = document.getElementById("mode");
+const camSel = document.getElementById("cameraSelect");
+
+let cameraId = null;
+let overlays = [];     // {id,type,shape,color,direction,points:[[0..1,0..1],...], name?}
+let drawing = [];      // [[px,py],...]
+let selectedId = null;
+
+function colorByType(type){
+  if(type==="counting_line") return "#00FF00";
+  if(type==="boundary_line") return "#FF9900";
+  if(type==="zone") return "#3366FF";
+  return "#FFFFFF";
+}
+function shapeByType(type){
+  if(type==="counting_line") return "line";
+  if(type==="boundary_line") return "polyline";
+  return "polygon";
+}
+function genLocalId(){ return "local_" + Math.random().toString(16).slice(2); }
+function toNorm(x,y){ return [x/canvas.width, y/canvas.height]; }
+function toPx(p){ return [p[0]*canvas.width, p[1]*canvas.height]; }
+
+function redraw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  for(const o of overlays){
+    const pts = o.points.map(toPx);
+    ctx.lineWidth = (o.id===selectedId)?4:3;
+    ctx.strokeStyle = o.color;
+
+    ctx.beginPath();
+    if(o.shape==="line"){
+      ctx.moveTo(pts[0][0],pts[0][1]); ctx.lineTo(pts[1][0],pts[1][1]);
+      ctx.stroke();
+    } else if(o.shape==="polyline"){
+      ctx.moveTo(pts[0][0],pts[0][1]);
+      for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i][0],pts[i][1]);
+      ctx.stroke();
+    } else if(o.shape==="polygon"){
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+
+  const isSelected = (o.id === selectedId);
+
+  // Fill nhạt bình thường, fill đậm khi selected
+  ctx.fillStyle = isSelected ? hexToRgba(o.color, 0.35) : hexToRgba(o.color, 0.18);
+  ctx.fill();
+
+  // Viền dày hơn khi selected
+  ctx.lineWidth = isSelected ? 5 : 3;
+  ctx.strokeStyle = o.color;
+  ctx.stroke();
+}
+  }
+
+  // current drawing (red)
+  if(drawing.length){
+    ctx.lineWidth = 2; ctx.strokeStyle="#FF0000";
+    ctx.beginPath();
+    ctx.moveTo(drawing[0][0],drawing[0][1]);
+    for(let i=1;i<drawing.length;i++) ctx.lineTo(drawing[i][0],drawing[i][1]);
+    ctx.stroke();
+  }
+}
+
+function distPointToSegment(px,py,x1,y1,x2,y2){
+  const A=px-x1,B=py-y1,C=x2-x1,D=y2-y1;
+  const dot=A*C+B*D, len=C*C+D*D;
+  let t = len? dot/len : 0;
+  t = Math.max(0, Math.min(1, t));
+  const xx=x1+t*C, yy=y1+t*D;
+  const dx=px-xx, dy=py-yy;
+  return Math.sqrt(dx*dx+dy*dy);
+}
+
+function hitTest(x,y){
+  const th=10;
+  for(const o of overlays){
+    const pts = o.points.map(toPx);
+    if(o.shape==="line"){
+      if(distPointToSegment(x,y, pts[0][0],pts[0][1], pts[1][0],pts[1][1])<th) return o.id;
+    } else {
+      for(let i=0;i<pts.length-1;i++){
+        if(distPointToSegment(x,y, pts[i][0],pts[i][1], pts[i+1][0],pts[i+1][1])<th) return o.id;
+      }
+      if(o.shape==="polygon"){
+        if(distPointToSegment(x,y, pts[pts.length-1][0],pts[pts.length-1][1], pts[0][0],pts[0][1])<th) return o.id;
+      }
+    }
+  }
+  return null;
+}
+
+canvas.addEventListener("click",(e)=>{
+  const rect=canvas.getBoundingClientRect();
+  const x=e.clientX-rect.left, y=e.clientY-rect.top;
+  const mode=modeEl.value;
+
+  if(mode==="select"){
+    selectedId = hitTest(x,y);
+    redraw();
+    return;
+  }
+
+  drawing.push([x,y]);
+
+  if(mode==="counting_line" && drawing.length===2){
+    overlays.push({
+      id: genLocalId(),
+      camera_id: cameraId,
+      name: "Counting Line",
+      type: "counting_line",
+      shape: "line",
+      color: colorByType("counting_line"),
+      direction: "p1_to_p2",
+      points: [toNorm(drawing[0][0],drawing[0][1]), toNorm(drawing[1][0],drawing[1][1])]
+    });
+    drawing=[];
+  }
+  redraw();
+});
+
+function finishShape(){
+  const mode=modeEl.value;
+  if(mode==="boundary_line"){
+    if(drawing.length<2) return;
+    overlays.push({
+      id: genLocalId(),
+      camera_id: cameraId,
+      name: "Boundary",
+      type: "boundary_line",
+      shape: "polyline",
+      color: colorByType("boundary_line"),
+      points: drawing.map(p=>toNorm(p[0],p[1]))
+    });
+    drawing=[];
+  }
+  if(mode==="zone"){
+    if(drawing.length<3) return;
+    const pts = drawing.map(p=>toNorm(p[0],p[1]));
+    // đảm bảo khép kín
+    const f=pts[0], l=pts[pts.length-1];
+    if(f[0]!==l[0] || f[1]!==l[1]) pts.push(f);
+
+    overlays.push({
+      id: genLocalId(),
+      camera_id: cameraId,
+      name: "Zone",
+      type: "zone",
+      shape: "polygon",
+      color: colorByType("zone"),
+      points: pts
+    });
+    drawing=[];
+  }
+  redraw();
+}
+
+function deleteSelected(){
+  if(!selectedId) return;
+  overlays = overlays.filter(o=>o.id!==selectedId);
+  selectedId=null;
+  redraw();
+}
+
+document.getElementById("finish").onclick = finishShape;
+document.getElementById("del").onclick = deleteSelected;
+document.getElementById("clear").onclick = ()=>{ overlays=[]; drawing=[]; selectedId=null; redraw(); };
+
+document.addEventListener("keydown",(e)=>{
+  if(e.key==="Enter") finishShape();
+  if(e.key==="Escape"){ drawing=[]; redraw(); }
+  if(e.key==="Delete") deleteSelected();
+});
+
+async function loadCameras(){
+  const res = await fetch(`${API}/cameras`);
+  const cams = await res.json();
+  camSel.innerHTML = "";
+  cams.forEach(c=>{
+    const opt=document.createElement("option");
+    opt.value=c.id;
+    opt.textContent=`${c.id} - ${c.name} (${c.source_type})`;
+    camSel.appendChild(opt);
+  });
+
+  if(cams.length){
+    cameraId = Number(camSel.value);
+    setStream(cameraId);
+  }
+}
+
+function setStream(camId){
+  streamEl.src = `${API}/stream/mock?camera_id=${camId}`; // sau này đổi rtsp/file theo camId
+}
+
+camSel.onchange = async ()=>{
+  cameraId = Number(camSel.value);
+  setStream(cameraId);
+  await loadOverlays();
+};
+
+async function loadOverlays(){
+  if(!cameraId) return;
+  const res = await fetch(`${API}/cameras/${cameraId}/overlays`);
+  if(!res.ok){ overlays=[]; redraw(); return; }
+  const data = await res.json();
+  overlays = data.map(o=>({
+    id: o.id,
+    camera_id: o.camera_id,
+    name: o.name ?? null,
+    type: o.type,
+    shape: o.shape,
+    color: o.color,
+    direction: o.direction ?? null,
+    points: o.points
+  }));
+  selectedId=null; drawing=[];
+  redraw();
+}
+
+async function saveOverlaysBulk(){
+  if(!cameraId) return alert("Chưa chọn camera");
+  const payload = {
+    camera_id: cameraId,
+    overlays: overlays.map(o=>({
+      camera_id: cameraId,
+      name: o.name ?? null,
+      type: o.type,
+      shape: o.shape,
+      color: o.color,
+      direction: o.direction ?? null,
+      points: o.points
+    }))
+  };
+
+  const res = await fetch(`${API}/cameras/${cameraId}/overlays/bulk`,{
+    method:"PUT",
+    headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(payload)
+  });
+  if(!res.ok) return alert("Save failed: " + await res.text());
+  await loadOverlays();
+  alert("Saved OK");
+}
+
+document.getElementById("btnLoad").onclick = loadOverlays;
+document.getElementById("btnSave").onclick = saveOverlaysBulk;
+
+// init
+(async ()=>{
+  await loadCameras();
+  await loadOverlays();
+})();
+</script>
+</body>
+</html>
